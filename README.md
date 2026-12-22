@@ -91,7 +91,7 @@ The video diagnostics record only whether there was recent input, never which ke
 ## Known limits
 
 - **Other apps that take keys first:** each time it comes to the front the app puts its event tap ahead of every other app's. A tool that grabs the keyboard below that level (Karabiner-Elements and similar, which seize the device itself) still sees keys first, and so do the accessibility features built into the keyboard driver: pressing Shift five times toggles Sticky Keys on this Mac if that shortcut is enabled in System Settings.
-- **Caps Lock as the input source key:** switching the host's input source with Caps Lock needs CokacRemote 1.3.5 or later on the host.
+- **Caps Lock as the input source key:** switching the host's input source with Caps Lock needs CokacRemote 1.3.6 or later on the host.
 - **Keys handled in hardware:** the power button, Touch ID and the Caps Lock light cannot be intercepted. Some behaviour of the 🌐 key may also be handled in hardware and escape capture.
 - **Video codec:** the app uses WebKit, the Safari engine, so unlike Chrome it may connect with H.264 instead of HEVC.
 - **WebKit element full screen:** in full screen entered with the viewer's own full-screen button, `Esc` goes to the host as well. Leave with the toolbar or `⌃⌥⇧⌘⎋`.
