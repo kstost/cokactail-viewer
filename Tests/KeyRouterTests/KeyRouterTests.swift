@@ -19,7 +19,7 @@ final class KeyRouterTests: XCTestCase {
 
     private func armedRouter() -> KeyRouter {
         var router = KeyRouter()
-        router.setArmed(true, capsLockOn: false)
+        router.setArmed(true)
         return router
     }
 
@@ -65,7 +65,7 @@ final class KeyRouterTests: XCTestCase {
     func testReleaseFollowsAKeyPressedWhileArmed() {
         var router = armedRouter()
         _ = router.route(.keyDown(keyCode: keyA, isRepeat: false), flags: noModifiers)
-        router.setArmed(false, capsLockOn: false)
+        router.setArmed(false)
         let up = router.route(.keyUp(keyCode: keyA), flags: noModifiers)
         XCTAssertTrue(up.consume)
         XCTAssertEqual(codes(up), ["-KeyA"])
@@ -125,13 +125,19 @@ final class KeyRouterTests: XCTestCase {
         XCTAssertEqual(router.route(.flagsChanged(keyCode: commandLeft), flags: noModifiers), .pass)
     }
 
-    func testCapsLockIsForwardedOncePerStateChange() {
+    func testEveryCapsLockPressIsForwarded() {
         var router = armedRouter()
-        let on = router.route(.flagsChanged(keyCode: capsLock), flags: [.capsLock])
-        XCTAssertEqual(codes(on), ["+CapsLock", "-CapsLock"])
-        XCTAssertEqual(router.route(.flagsChanged(keyCode: capsLock), flags: [.capsLock]), .swallow)
-        let off = router.route(.flagsChanged(keyCode: capsLock), flags: [])
-        XCTAssertEqual(codes(off), ["+CapsLock", "-CapsLock"])
+        // Consumed presses never change this Mac's lock, so each reports the same flags.
+        let pressed = Flags(rawValue: 0x0001_0100)
+        for _ in 0..<3 {
+            let press = router.route(.flagsChanged(keyCode: capsLock), flags: pressed)
+            XCTAssertTrue(press.consume)
+            XCTAssertEqual(codes(press), ["+CapsLock", "-CapsLock"])
+        }
+        // The same when the lock was already on before capture started.
+        XCTAssertEqual(codes(router.route(.flagsChanged(keyCode: capsLock), flags: noModifiers)), ["+CapsLock", "-CapsLock"])
+        router.setArmed(false)
+        XCTAssertEqual(router.route(.flagsChanged(keyCode: capsLock), flags: pressed), .pass)
     }
 
     func testOnlyPlainCommandVAsksForANativePaste() {

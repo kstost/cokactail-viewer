@@ -260,8 +260,7 @@ final class KeyCapture: @unchecked Sendable {
         if shouldArm != armed {
             Log.write("armed=\(shouldArm) (tap=\(tap != nil) appActive=\(appActive) viewerFocused=\(viewerFocused) remoteShowing=\(remoteShowing) suspend=\(suspendCount) released=\(released))")
             armed = shouldArm
-            let capsOn = CGEventSource.flagsState(.hidSystemState).contains(.maskAlphaShift)
-            router.setArmed(shouldArm, capsLockOn: capsOn)
+            router.setArmed(shouldArm)
             if shouldArm {
                 SymbolicHotKeys.disable()
                 secureInputReleases = 0

@@ -58,10 +58,8 @@ struct KeyRouter {
     private(set) var forwardedDown = Set<Int64>()
     /// Keys whose press was eaten without forwarding: their repeats and release are eaten too.
     private(set) var swallowedDown = Set<Int64>()
-    private var capsLockOn = false
 
-    mutating func setArmed(_ value: Bool, capsLockOn: Bool) {
-        if value && !armed { self.capsLockOn = capsLockOn }
+    mutating func setArmed(_ value: Bool) {
         armed = value
     }
 
@@ -137,11 +135,11 @@ struct KeyRouter {
 
     private mutating func flagsChanged(_ keyCode: Int64, flags: Flags) -> Outcome {
         if keyCode == Self.capsLockKeyCode {
-            // Caps Lock is a toggle: forward one press per state change.
-            let on = flags.contains(.capsLock)
-            defer { capsLockOn = on }
+            // macOS reports one event per press of Caps Lock, none for its release. Its flag
+            // cannot tell presses apart: the event is consumed before macOS changes the lock,
+            // so every press reports the same state. Forward each event as a full press.
             guard armed else { return .pass }
-            guard on != capsLockOn, let entry = KeyMap.keys[keyCode] else { return .swallow }
+            guard let entry = KeyMap.keys[keyCode] else { return .swallow }
             return Outcome(consume: true, forwards: [
                 Forward(entry: entry, down: true, isRepeat: false),
                 Forward(entry: entry, down: false, isRepeat: false),
