@@ -1,6 +1,6 @@
 # CokacRemote Viewer
 
-A macOS app for connecting to a computer that runs a **CokacRemote** or **TailRemote** host.
+A macOS app for connecting to a computer that runs a **CokacRemote** or **TailRemote** host. A Windows version, to be built from source, is in [windows/](windows/README.md); the rest of this page is about the Mac app.
 
 ## Why it exists
 

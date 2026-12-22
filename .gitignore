@@ -2,3 +2,5 @@
 .swiftpm/
 dist/
 scripts/signing.env
+windows/build/
+windows/.deps/
