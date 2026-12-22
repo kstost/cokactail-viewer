@@ -90,6 +90,7 @@ The video diagnostics record only whether there was recent input, never which ke
 ## Known limits
 
 - **Other apps that take keys first:** each time it comes to the front the app puts its event tap ahead of every other app's. A tool that grabs the keyboard below that level (Karabiner-Elements and similar, which seize the device itself) still sees keys first, and so do the accessibility features built into the keyboard driver: pressing Shift five times toggles Sticky Keys on this Mac if that shortcut is enabled in System Settings.
+- **Caps Lock as the input source key:** with "Use the Caps Lock key to switch to and from ABC", macOS switches this Mac's input source even though the key was intercepted. The app selects the previous one again right away, so the input menu may flicker. Switching on the host needs CokacRemote 1.3.3 or later there.
 - **Keys handled in hardware:** the power button, Touch ID and the Caps Lock light cannot be intercepted. Some behaviour of the 🌐 key may also be handled in hardware and escape capture.
 - **Video codec:** the app uses WebKit, the Safari engine, so unlike Chrome it may connect with H.264 instead of HEVC.
 - **WebKit element full screen:** in full screen entered with the viewer's own full-screen button, `Esc` goes to the host as well. Leave with the toolbar or `⌃⌥⇧⌘⎋`.
@@ -109,6 +110,7 @@ open "/Applications/CokacRemote Viewer.app"
 | `KeyMap.swift` | macOS key codes to the W3C `KeyboardEvent.code` values the host uses |
 | `KeyCapture.swift` | The HID event tap, system shortcuts, crash guard, and secure-input detection |
 | `StreamMonitor.swift` | Video progress checks, recovery, and the diagnostic log |
+| `InputSourceKeeper.swift`, `InputSources.swift` | Undo the input source change a captured Caps Lock press makes on this Mac |
 | `ViewerController.swift` | The WebKit window, page state and clipboard bridge, downloads, file chooser |
 | `AppDelegate.swift` | Menus, permission, and app activation |
 

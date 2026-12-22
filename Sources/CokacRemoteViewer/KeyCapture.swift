@@ -21,7 +21,7 @@ import Darwin
 ///
 /// All state is touched on the main thread: the tap's run loop source lives on the main run
 /// loop, and every other caller is main-thread UI code.
-final class KeyCapture: @unchecked Sendable {
+final class KeyCapture: NSObject, @unchecked Sendable {
     static let shared = KeyCapture()
     static let releaseChordLabel = "⌃⌥⇧⌘⎋"
 
@@ -51,6 +51,7 @@ final class KeyCapture: @unchecked Sendable {
     var remoteInFront: Bool { appActive && remoteShowing }
 
     private var router = KeyRouter()
+    private var sourceKeeper = InputSourceKeeper()
     private var appActive = false
     private var remoteShowing = false
     private var viewerFocused = false
@@ -76,7 +77,7 @@ final class KeyCapture: @unchecked Sendable {
         return .inactive
     }
 
-    private init() {}
+    private override init() { super.init() }
 
     // MARK: - Lifecycle
 
@@ -147,6 +148,25 @@ final class KeyCapture: @unchecked Sendable {
         localMonitor = NSEvent.addLocalMonitorForEvents(matching: mask) { [unowned self] event in
             self.handleLocal(event) ? nil : event
         }
+    }
+
+    /// Watches for input source changes, to undo the ones a captured Caps Lock press made.
+    func watchInputSource() {
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(inputSourceChanged(_:)), name: InputSources.changed,
+            object: nil, suspensionBehavior: .deliverImmediately)
+    }
+
+    @objc private func inputSourceChanged(_ notification: Notification) {
+        guard let current = InputSources.currentID else { return }
+        restoreInputSource(sourceKeeper.sourceChanged(
+            to: current, at: ProcessInfo.processInfo.systemUptime, armed: armed))
+    }
+
+    private func restoreInputSource(_ source: String?) {
+        guard let source else { return }
+        let done = InputSources.select(source)
+        Log.write("Caps Lock switched this Mac's input source: \(done ? "restored" : "could not restore") \(source)")
     }
 
     /// Periodic check: re-enables a tap macOS switched off and notices Secure Event Input
@@ -262,6 +282,7 @@ final class KeyCapture: @unchecked Sendable {
             armed = shouldArm
             router.setArmed(shouldArm)
             if shouldArm {
+                sourceKeeper.begin(current: InputSources.currentID)
                 SymbolicHotKeys.disable()
                 secureInputReleases = 0
                 checkHealth()
@@ -348,6 +369,9 @@ final class KeyCapture: @unchecked Sendable {
         }
         for forward in outcome.forwards {
             send(forward, flags: flags)
+        }
+        if outcome.consume, routed == .flagsChanged(keyCode: KeyRouter.capsLockKeyCode) {
+            restoreInputSource(sourceKeeper.capsLockPressed(at: ProcessInfo.processInfo.systemUptime))
         }
         if outcome.nativePaste {
             onNativePaste?()

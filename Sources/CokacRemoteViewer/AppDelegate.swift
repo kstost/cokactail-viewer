@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         _ = capture.installTapIfPossible(prompt: true)
         capture.installLocalMonitor()
+        capture.watchInputSource()
         healthTimer = Timer.scheduledTimer(timeInterval: 1.0, target: self, selector: #selector(healthTick(_:)),
                                            userInfo: nil, repeats: true)
 
