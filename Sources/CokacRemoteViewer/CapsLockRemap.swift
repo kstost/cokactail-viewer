@@ -46,19 +46,20 @@ final class CapsLockRemap: @unchecked Sendable {
     /// Removes a mapping left behind by an earlier run (its helper was killed as well).
     func removeLeftover() {
         queue.async {
-            guard self.helper == nil, let current = self.read(), current.contains(Self.standIn) else { return }
-            _ = self.run(["property", "--set", Self.json(current.filter { $0 != Self.standIn })])
+            guard self.helper == nil, let current = self.read(), self.isRemapped(current),
+                  let original = self.original(of: current) else { return }
+            _ = self.run(["property", "--set", Self.json(original)])
             self.log("Caps Lock mapping of an earlier run removed")
         }
     }
 
     private func start() -> Bool {
         if helper != nil { return true }
-        guard let current = read() else {
-            log("Caps Lock not remapped: the current key mapping could not be read")
+        guard let current = read() else { return false }
+        guard let original = original(of: current) else {
+            log("Caps Lock not remapped: the keyboards have different key mappings")
             return false
         }
-        let original = current.filter { $0 != Self.standIn }
         guard !original.contains(where: { $0.source == Self.standIn.source }) else {
             log("Caps Lock not remapped: it already has a mapping of its own")
             return false
@@ -68,7 +69,7 @@ final class CapsLockRemap: @unchecked Sendable {
             return false
         }
         _ = run(["property", "--set", Self.json(original + [Self.standIn])])
-        guard read()?.contains(Self.standIn) == true else {
+        guard let changed = read(), isRemapped(changed) else {
             log("Caps Lock not remapped: macOS did not take the mapping")
             stop()
             return false
@@ -99,8 +100,27 @@ final class CapsLockRemap: @unchecked Sendable {
         log("Caps Lock mapping \(process.terminationStatus == 0 ? "restored" : "could not be restored")")
     }
 
-    private func read() -> [Pair]? {
-        run(["property", "--get", "UserKeyMapping"]).flatMap(Self.parse)
+    private func isRemapped(_ mappings: [[Pair]]) -> Bool {
+        mappings.contains { $0.contains(Self.standIn) }
+    }
+
+    /// The user's own mapping. Setting one applies to every keyboard, so nil if they differ.
+    private func original(of mappings: [[Pair]]) -> [Pair]? {
+        let own = mappings.map { $0.filter { $0 != Self.standIn } }.filter { !$0.isEmpty }
+        guard let first = own.first else { return [] }
+        return own.allSatisfy { $0 == first } ? first : nil
+    }
+
+    private func read() -> [[Pair]]? {
+        guard let output = run(["property", "--get", "UserKeyMapping"]) else {
+            log("hidutil could not read the key mapping")
+            return nil
+        }
+        guard let mappings = Self.parse(output) else {
+            log("hidutil's answer was not understood: \(output.prefix(600))")
+            return nil
+        }
+        return mappings
     }
 
     private func run(_ arguments: [String]) -> String? {
@@ -127,24 +147,58 @@ final class CapsLockRemap: @unchecked Sendable {
         return "{\"UserKeyMapping\":[" + items.joined(separator: ",") + "]}"
     }
 
+    /// The mapping of each keyboard that has one. Up to macOS 26 `--get` prints one list for
+    /// all of them; macOS 27 prints a table with one row, and list, for every HID service:
+    ///
+    ///     RegistryID  Key                   Value
+    ///     100000baa   UserKeyMapping   (null)
+    ///     1000007ee   UserKeyMapping   (
+    ///             {
+    ///             HIDKeyboardModifierMappingDst = 30064771183;
+    ///             HIDKeyboardModifierMappingSrc = 30064771129;
+    ///         }
+    ///     )
+    ///
     /// Nil for anything not understood in full, so that a user's mapping is never lost.
-    static func parse(_ output: String) -> [Pair]? {
-        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty || text == "(null)" { return [] }
-        guard let data = text.data(using: .utf8),
-              let list = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [Any] else { return nil }
-        var pairs: [Pair] = []
-        for item in list {
-            guard let entry = item as? [String: Any],
-                  let source = number(entry[sourceKey]), let destination = number(entry[destinationKey]) else { return nil }
-            pairs.append(Pair(source: source, destination: destination))
+    static func parse(_ output: String) -> [[Pair]]? {
+        var lists: [[Pair]] = []
+        var list: [Pair]?
+        var entry: (source: UInt64?, destination: UInt64?)?
+        for rawLine in output.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if entry != nil {
+                if line == "}" || line == "}," {
+                    guard let source = entry?.source, let destination = entry?.destination else { return nil }
+                    list?.append(Pair(source: source, destination: destination))
+                    entry = nil
+                    continue
+                }
+                let parts = line.components(separatedBy: " = ")
+                guard parts.count == 2, parts[1].hasSuffix(";"), let value = number(String(parts[1].dropLast())) else { return nil }
+                switch parts[0] {
+                case sourceKey: entry?.source = value
+                case destinationKey: entry?.destination = value
+                default: return nil
+                }
+            } else if let found = list {
+                if line == "{" {
+                    entry = (nil, nil)
+                } else if line == ")" {
+                    if !found.isEmpty { lists.append(found) }
+                    list = nil
+                } else {
+                    return nil
+                }
+            } else if line == "(" || line.hasSuffix(" (") {
+                list = []
+            } else if !(line.isEmpty || line.hasSuffix("(null)") || line.hasPrefix("RegistryID")) {
+                return nil
+            }
         }
-        return pairs
+        return list == nil ? lists : nil
     }
 
-    private static func number(_ value: Any?) -> UInt64? {
-        if let number = value as? NSNumber { return number.uint64Value }
-        guard let text = value as? String else { return nil }
-        return text.lowercased().hasPrefix("0x") ? UInt64(text.dropFirst(2), radix: 16) : UInt64(text)
+    private static func number(_ text: String) -> UInt64? {
+        text.hasPrefix("0x") ? UInt64(text.dropFirst(2), radix: 16) : UInt64(text)
     }
 }
