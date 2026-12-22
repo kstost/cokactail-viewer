@@ -82,6 +82,7 @@ The video diagnostics record only whether there was recent input, never which ke
 ## Safeguards
 
 - **System shortcuts:** to back up the HID tap, the app turns every macOS system shortcut off while capturing (app switching, Spotlight, Mission Control, Spaces, screenshots, input source switching, keyboard focus, zoom and so on), using the private API `CGSSetSymbolicHotKeyEnabled`, which AltTab also uses. They are restored the moment capture stops, and shortcuts that were already off are left alone.
+- **Caps Lock:** with "Use the Caps Lock key to switch to and from ABC", macOS switches this Mac's input source from the keyboard itself, before any event tap. So while capturing, the app has the keyboard driver report Caps Lock as F20 (with `hidutil`; your own key mappings are kept) and sends it to the host as Caps Lock. A helper process restores the mapping when capture stops, also if the app crashes or is force-quit. If the key cannot be remapped, the app undoes the switch instead.
 - **Abnormal exit:** on a crash, a signal handler restores the shortcuts at once. If the app was force-quit before it could, the next launch restores them. If `⌘Tab` stops working, start this app once and quit it.
 - **If the app hangs:** macOS switches off an event tap that stops responding, so the keyboard returns to your Mac. You can then force-quit with `⌘⌥⎋`.
 - **Secure keyboard entry:** while Secure Event Input is on, macOS hides ordinary keys from every event tap and gives them to the frontmost app, after other apps' global shortcuts have had their turn. WebKit switches it on for the host's sign-in field and can leave it on after signing in, until the app is switched away from and back; on the remote screen the app switches its own off again. When another app holds it (a password manager, for example), the app cannot switch it off: it takes the keys from its own event stream, before any menu or view acts on them, and sends them to the host, so `⌘Q` still goes to the host, but a global shortcut registered by a third app on this Mac can win. A warning naming the app that holds it is shown under the window title for as long as that lasts. The log marks such keys with `via=app`.
@@ -90,7 +91,7 @@ The video diagnostics record only whether there was recent input, never which ke
 ## Known limits
 
 - **Other apps that take keys first:** each time it comes to the front the app puts its event tap ahead of every other app's. A tool that grabs the keyboard below that level (Karabiner-Elements and similar, which seize the device itself) still sees keys first, and so do the accessibility features built into the keyboard driver: pressing Shift five times toggles Sticky Keys on this Mac if that shortcut is enabled in System Settings.
-- **Caps Lock as the input source key:** with "Use the Caps Lock key to switch to and from ABC", macOS switches this Mac's input source even though the key was intercepted. The app selects the previous one again right away, so the input menu may flicker. Switching on the host needs CokacRemote 1.3.3 or later there.
+- **Caps Lock as the input source key:** switching the host's input source with Caps Lock needs CokacRemote 1.3.3 or later on the host.
 - **Keys handled in hardware:** the power button, Touch ID and the Caps Lock light cannot be intercepted. Some behaviour of the 🌐 key may also be handled in hardware and escape capture.
 - **Video codec:** the app uses WebKit, the Safari engine, so unlike Chrome it may connect with H.264 instead of HEVC.
 - **WebKit element full screen:** in full screen entered with the viewer's own full-screen button, `Esc` goes to the host as well. Leave with the toolbar or `⌃⌥⇧⌘⎋`.
@@ -110,6 +111,7 @@ open "/Applications/CokacRemote Viewer.app"
 | `KeyMap.swift` | macOS key codes to the W3C `KeyboardEvent.code` values the host uses |
 | `KeyCapture.swift` | The HID event tap, system shortcuts, crash guard, and secure-input detection |
 | `StreamMonitor.swift` | Video progress checks, recovery, and the diagnostic log |
+| `CapsLockRemap.swift` | Reports Caps Lock as another key while capturing, so this Mac does not act on it |
 | `InputSourceKeeper.swift`, `InputSources.swift` | Undo the input source change a captured Caps Lock press makes on this Mac |
 | `ViewerController.swift` | The WebKit window, page state and clipboard bridge, downloads, file chooser |
 | `AppDelegate.swift` | Menus, permission, and app activation |

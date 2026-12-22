@@ -52,6 +52,7 @@ final class KeyCapture: NSObject, @unchecked Sendable {
 
     private var router = KeyRouter()
     private var sourceKeeper = InputSourceKeeper()
+    private let capsLockRemap = CapsLockRemap { Log.write($0) }
     private var appActive = false
     private var remoteShowing = false
     private var viewerFocused = false
@@ -268,11 +269,14 @@ final class KeyCapture: NSObject, @unchecked Sendable {
     func shutdown() {
         armed = false
         SymbolicHotKeys.restore()
+        capsLockRemap.disable()
+        capsLockRemap.finish()
     }
 
     /// Re-enables shortcuts a previous run left disabled (crash or force quit).
     func restoreLeftovers() {
         SymbolicHotKeys.restore()
+        capsLockRemap.removeLeftover()
     }
 
     private func update() {
@@ -283,14 +287,31 @@ final class KeyCapture: NSObject, @unchecked Sendable {
             router.setArmed(shouldArm)
             if shouldArm {
                 sourceKeeper.begin(current: InputSources.currentID)
+                remapCapsLock()
                 SymbolicHotKeys.disable()
                 secureInputReleases = 0
                 checkHealth()
             } else {
                 SymbolicHotKeys.restore()
+                capsLockRemap.disable()
             }
         }
         onStateChange?()
+    }
+
+    /// Keeps this Mac from acting on Caps Lock, unless the key is set not to switch input
+    /// sources here: then consuming its events is enough. Until the mapping is in place, or
+    /// if it fails, the source keeper undoes a switch instead.
+    private func remapCapsLock() {
+        let setting = UserDefaults.standard.object(forKey: "TISRomanSwitchState") as? NSNumber
+        guard setting?.boolValue != false else {
+            router.capsLockRemapped = false
+            return
+        }
+        router.capsLockRemapped = true
+        capsLockRemap.enable { [weak self] done in
+            DispatchQueue.main.async { self?.router.capsLockRemapped = done }
+        }
     }
 
     private func releaseToMacOS() {
@@ -390,6 +411,8 @@ final class KeyCapture: NSObject, @unchecked Sendable {
         let chord = flags.contains(.command) || flags.contains(.control)
         switch event {
         case .flagsChanged, .media:
+            return true
+        case let .keyDown(keyCode, _) where router.isCapsLockStandIn(keyCode):
             return true
         case let .keyDown(keyCode, _):
             if chord { loggedDown.insert(keyCode) }

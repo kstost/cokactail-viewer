@@ -140,6 +140,21 @@ final class KeyRouterTests: XCTestCase {
         XCTAssertEqual(router.route(.flagsChanged(keyCode: capsLock), flags: pressed), .pass)
     }
 
+    func testRemappedCapsLockIsForwardedOncePerPress() {
+        let standIn = KeyRouter.capsLockStandInKeyCode
+        var router = armedRouter()
+        XCTAssertEqual(codes(router.route(.keyDown(keyCode: standIn, isRepeat: false), flags: noModifiers)), ["+F20"])
+        XCTAssertEqual(codes(router.route(.keyUp(keyCode: standIn), flags: noModifiers)), ["-F20"])
+        router.capsLockRemapped = true
+        for _ in 0..<2 {
+            XCTAssertEqual(codes(router.route(.keyDown(keyCode: standIn, isRepeat: false), flags: noModifiers)), ["+CapsLock", "-CapsLock"])
+            XCTAssertEqual(router.route(.keyDown(keyCode: standIn, isRepeat: true), flags: noModifiers), .swallow)
+            XCTAssertEqual(router.route(.keyUp(keyCode: standIn), flags: noModifiers), .swallow)
+        }
+        router.setArmed(false)
+        XCTAssertEqual(router.route(.keyDown(keyCode: standIn, isRepeat: false), flags: noModifiers), .pass)
+    }
+
     func testOnlyPlainCommandVAsksForANativePaste() {
         var router = armedRouter()
         XCTAssertTrue(router.route(.keyDown(keyCode: keyV, isRepeat: false), flags: [.command]).nativePaste)

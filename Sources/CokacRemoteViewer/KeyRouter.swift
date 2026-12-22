@@ -51,9 +51,13 @@ struct KeyRouter {
     static let releaseKeyCode: Int64 = 53 // Escape
     static let capsLockKeyCode: Int64 = 57
     static let fnKeyCode: Int64 = 63
+    /// F20, the key Caps Lock is reported as while CapsLockRemap is on.
+    static let capsLockStandInKeyCode: Int64 = 90
     static let vKeyCode: Int64 = 9
 
     private(set) var armed = false
+    /// Caps Lock arrives as `capsLockStandInKeyCode`.
+    var capsLockRemapped = false
     /// Keys whose press was forwarded: repeats and release follow, even after disarming.
     private(set) var forwardedDown = Set<Int64>()
     /// Keys whose press was eaten without forwarding: their repeats and release are eaten too.
@@ -86,8 +90,16 @@ struct KeyRouter {
         return held.map { Forward(entry: $0, down: false, isRepeat: false) }
     }
 
+    func isCapsLockStandIn(_ keyCode: Int64) -> Bool {
+        armed && capsLockRemapped && keyCode == Self.capsLockStandInKeyCode
+    }
+
     mutating func route(_ event: Event, flags: Flags) -> Outcome {
         switch event {
+        case let .keyDown(keyCode, isRepeat) where isCapsLockStandIn(keyCode):
+            return isRepeat ? .swallow : capsLockPress()
+        case let .keyUp(keyCode) where isCapsLockStandIn(keyCode):
+            return .swallow
         case let .keyDown(keyCode, isRepeat):
             return keyDown(keyCode, isRepeat: isRepeat, flags: flags)
         case let .keyUp(keyCode):
@@ -139,11 +151,7 @@ struct KeyRouter {
             // cannot tell presses apart: the event is consumed before macOS changes the lock,
             // so every press reports the same state. Forward each event as a full press.
             guard armed else { return .pass }
-            guard let entry = KeyMap.keys[keyCode] else { return .swallow }
-            return Outcome(consume: true, forwards: [
-                Forward(entry: entry, down: true, isRepeat: false),
-                Forward(entry: entry, down: false, isRepeat: false),
-            ])
+            return capsLockPress()
         }
 
         guard let down = Self.modifierIsDown(keyCode: keyCode, flags: flags,
@@ -161,6 +169,14 @@ struct KeyRouter {
             return Outcome(consume: true, forwards: [Forward(entry: entry, down: false, isRepeat: false)])
         }
         return .pass
+    }
+
+    private func capsLockPress() -> Outcome {
+        guard let entry = KeyMap.keys[Self.capsLockKeyCode] else { return .swallow }
+        return Outcome(consume: true, forwards: [
+            Forward(entry: entry, down: true, isRepeat: false),
+            Forward(entry: entry, down: false, isRepeat: false),
+        ])
     }
 
     private struct ModifierBits {
