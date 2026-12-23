@@ -2,7 +2,78 @@ import AppKit
 import ApplicationServices
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var viewer: ViewerController?
+    private let library = Library()
+    private var viewers: [ViewerController] = []
+    private var viewer: ViewerController? { ViewerController.focused }
+    private let savedMenu = NSMenu(title: "저장한 호스트")
+
+    private func newViewer() -> ViewerController {
+        let next = ViewerController()
+        next.onClose = { [weak self] closed in
+            self?.viewers.removeAll { $0 === closed }
+        }
+        if let previous = viewers.last {
+            let frame = previous.window.frame
+            next.window.cascadeTopLeft(from: NSPoint(x: frame.minX, y: frame.maxY))
+        }
+        viewers.append(next)
+        next.showWindow()
+        return next
+    }
+
+    private func openHost(_ url: URL) {
+        guard KeyCapture.shared.tapInstalled else { showPermissionGate(); return }
+        if let existing = viewers.first(where: { $0.currentURL == url }) {
+            existing.showWindow()
+            return
+        }
+        let target = viewers.first { $0.currentURL == nil } ?? newViewer()
+        target.showWindow()
+        target.load(url)
+    }
+
+    private func updateSavedMenu() {
+        savedMenu.removeAllItems()
+        for computer in library.computers {
+            let item = savedMenu.addItem(withTitle: computer.name, action: #selector(openSaved(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = computer.address
+            item.toolTip = computer.address
+        }
+    }
+
+    @objc private func openSaved(_ sender: NSMenuItem) {
+        if let address = sender.representedObject as? String, let url = URL(string: address) {
+            openHost(url)
+        }
+    }
+
+    @objc private func saveCurrent(_ sender: Any?) {
+        guard let url = viewer?.currentURL, let origin = RecentHosts.origin(url) else { return }
+        let existing = library.computers.first { $0.address == origin }
+        let alert = NSAlert()
+        alert.messageText = "호스트 저장"
+        alert.informativeText = origin
+        let field = NSTextField(string: existing?.name ?? url.host ?? "")
+        field.frame.size = NSSize(width: 420, height: 24)
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "저장")
+        alert.addButton(withTitle: "취소")
+        if existing != nil { alert.addButton(withTitle: "목록에서 삭제") }
+        let capture = KeyCapture.shared
+        capture.beginSuspend("save host")
+        defer { capture.endSuspend("save host") }
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            if let item = Computer(url, name: field.stringValue) { library.save(item) }
+        case .alertThirdButtonReturn:
+            if let existing { library.remove(existing) }
+        default: return
+        }
+        updateSavedMenu()
+    }
+
     private var accessibilityItem: NSMenuItem?
     private var healthTimer: Timer?
     private var lastHealthTick = ProcessInfo.processInfo.systemUptime
@@ -22,10 +93,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installTerminationSignalHandlers()
         buildMenu()
 
-        let viewer = ViewerController()
-        self.viewer = viewer
-        capture.onForward = { [weak viewer] script in viewer?.evaluate(script) }
-        capture.onNativePaste = { [weak viewer] in viewer?.pasteFromLocalClipboard() }
+        capture.onForward = { script in ViewerController.focused?.evaluate(script) }
+        capture.onNativePaste = { ViewerController.focused?.pasteFromLocalClipboard() }
         capture.onRelease = { NSApp.hide(nil) }
         capture.onStateChange = { [weak self] in self?.refreshCaptureUI() }
 
@@ -40,7 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         healthTimer = Timer.scheduledTimer(timeInterval: 1.0, target: self, selector: #selector(healthTick(_:)),
                                            userInfo: nil, repeats: true)
 
-        viewer.showWindow()
+        _ = newViewer()
         NSApp.activate(ignoringOtherApps: true)
         capture.setAppActive(NSApp.isActive)
         refreshCaptureUI()
@@ -62,14 +131,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startedConnecting = true
         Log.write("keyboard capture available, connecting")
         if let url = launchURL() {
-            viewer?.load(url)
+            openHost(url)
         } else {
-            viewer?.promptConnect()
+            connect(nil)
         }
     }
 
     private func showPermissionGate() {
-        guard permissionAlert == nil, !KeyCapture.shared.tapInstalled, let window = viewer?.window else { return }
+        guard permissionAlert == nil, !KeyCapture.shared.tapInstalled else { return }
+        guard let window = viewers.first?.window else { return }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "손쉬운 사용 권한이 필요합니다"
@@ -150,14 +220,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func refreshCaptureUI() {
         let capture = KeyCapture.shared
         accessibilityItem?.isHidden = capture.tapInstalled
-        viewer?.showCaptureState(capture.status)
+        viewers.forEach { $0.showCaptureState(capture.status) }
     }
 
     // MARK: - Menu actions (keyboard shortcuts only work while capture is not armed)
 
     @objc private func connect(_ sender: Any?) {
         guard KeyCapture.shared.tapInstalled else { showPermissionGate(); return }
-        viewer?.promptConnect()
+        if let url = ViewerController.promptConnect() { openHost(url) }
     }
 
     @objc private func reload(_ sender: Any?) {
@@ -182,8 +252,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if let url = ViewerController.normalize(arg) { return url }
         }
-        if let last = RecentHosts.list.first { return URL(string: last) }
-        return nil
+        return RecentHosts.list.first.flatMap(URL.init(string:))
     }
 
     private func installTerminationSignalHandlers() {
@@ -226,6 +295,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         connectItem.keyEquivalentModifierMask = [.command, .shift]
         connectItem.target = self
         connectionMenu.addItem(connectItem)
+        connectionMenu.addItem(withTitle: "현재 호스트 저장…", action: #selector(saveCurrent(_:)), keyEquivalent: "").target = self
+        let saved = connectionMenu.addItem(withTitle: savedMenu.title, action: nil, keyEquivalent: "")
+        saved.submenu = savedMenu
+        updateSavedMenu()
         let reloadItem = NSMenuItem(title: "새로고침", action: #selector(reload(_:)), keyEquivalent: "r")
         reloadItem.keyEquivalentModifierMask = [.command, .shift]
         reloadItem.target = self
@@ -273,14 +346,18 @@ enum RecentHosts {
     }
 
     /// Stores only the origin, so a Direct Network `?token=` secret is never written to disk.
-    static func add(_ url: URL) {
-        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return }
+    static func origin(_ url: URL) -> String? {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
         components.path = "/"
         components.query = nil
         components.fragment = nil
         components.user = nil
         components.password = nil
-        guard let origin = components.url?.absoluteString else { return }
+        return components.url?.absoluteString
+    }
+
+    static func add(_ url: URL) {
+        guard let origin = origin(url) else { return }
         var hosts = list.filter { $0 != origin }
         hosts.insert(origin, at: 0)
         UserDefaults.standard.set(Array(hosts.prefix(8)), forKey: key)

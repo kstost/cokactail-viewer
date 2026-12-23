@@ -301,10 +301,20 @@ enum StreamMonitor {
         });
         return channel;
       };
+      // Only intervene if a returning window still has no fresh frame.
+      function resumeVisibleVideo() {
+        const s = active;
+        if (!s || !valid(s)) return;
+        const now = performance.now();
+        if (s.el.paused) resumePaused(s, now);
+        if (s.lastFrame != null && now - s.lastFrame > 1500) keyframe(s, now, 'VISIBLE');
+      }
+      window.addEventListener('focus', resumeVisibleVideo);
       document.addEventListener('visibilitychange', () => {
         if (!active) return;
         active.log('visibility=' + document.visibilityState);
         reset(active, 'visibility');
+        if (!document.hidden) resumeVisibleVideo();
       });
       setInterval(() => {
         // No connection to watch: keep the clock current, so the first tick of the next

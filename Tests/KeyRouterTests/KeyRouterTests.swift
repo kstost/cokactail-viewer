@@ -27,6 +27,17 @@ final class KeyRouterTests: XCTestCase {
         outcome.forwards.map { ($0.down ? "+" : "-") + $0.entry.code }
     }
 
+    func testHeldKeyDoesNotRepeatIntoNextWindow() {
+        var router = armedRouter()
+        _ = router.route(.keyDown(keyCode: keyA, isRepeat: false), flags: noModifiers)
+        XCTAssertEqual(router.releaseHeldKeys().map { $0.entry.code }, ["KeyA"])
+        router.setArmed(false)
+        router.setArmed(true)
+        XCTAssertEqual(router.route(.keyDown(keyCode: keyA, isRepeat: true), flags: noModifiers), .swallow)
+        XCTAssertTrue(router.route(.keyUp(keyCode: keyA), flags: noModifiers).forwards.isEmpty)
+        XCTAssertEqual(codes(router.route(.keyDown(keyCode: keyA, isRepeat: false), flags: noModifiers)), ["+KeyA"])
+    }
+
     func testUnarmedPassesEverything() {
         var router = KeyRouter()
         XCTAssertEqual(router.route(.keyDown(keyCode: keyA, isRepeat: false), flags: noModifiers), .pass)

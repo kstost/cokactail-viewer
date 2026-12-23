@@ -17,7 +17,9 @@ A signed and notarized build is on the [Releases](https://github.com/kstost/coka
 ## Use
 
 1. On first launch the app asks for **Accessibility** permission. Turn on "CokacRemote Viewer" in System Settings → Privacy & Security → Accessibility. The app does not connect to a host until you do: without the permission every key would be handled by your Mac, as in a browser. It carries on by itself as soon as the permission is on.
-2. Enter the host's address, for example `my-mac.your-tailnet.ts.net` (`https://` and `:7443` can be left out). The last host you connected to is opened automatically next time.
+2. Enter the host's address, for example `my-mac.your-tailnet.ts.net` (`https://` and `:7443` can be left out). The last host opens automatically on launch. Choose **연결 → 호스트에 연결…** to open another host in its own window.
+   - **현재 호스트 저장…** names, renames or removes the current host. Only the display name and origin are saved.
+   - **저장한 호스트** opens a saved host or brings its existing window forward. Keyboard and clipboard transfers follow the focused remote window.
 3. If the host asks for a password or an access token, type it. A CokacRemote host asks for its remote password again whenever the app is restarted or the page is reloaded.
 
 To quit the app, connect to another host or use local full screen, first take the keyboard back with `⌃⌥⇧⌘⎋`, then use the menu or the mouse. The window's green button and the menus always work with the mouse.

@@ -228,6 +228,11 @@ final class KeyCapture: @unchecked Sendable {
     func setViewerFocused(_ focused: Bool) {
         guard focused != viewerFocused else { return }
         Log.write("viewer window \(focused ? "has" : "lost") the keyboard")
+        if !focused {
+            // onForward still points at the old window until this call returns.
+            for forward in router.releaseHeldKeys() { send(forward, flags: []) }
+            loggedDown.removeAll()
+        }
         viewerFocused = focused
         update()
     }
