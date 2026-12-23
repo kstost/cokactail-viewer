@@ -4,8 +4,15 @@ import Foundation
 /// HID tap and UI thread. Only the serial queue touches the writer and formatter.
 /// Lines go to the file only (mode 0600), not to the system log other processes can read.
 enum Log {
-    static let url = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".cokacremoteclient/log.txt")
+    static let url: URL = {
+        var folder = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cokacremoteclient")
+        // Separate installations must not rotate or overwrite each other's files.
+        if let id = Bundle.main.bundleIdentifier, id != "com.cokacdir.cokacremote.viewer" {
+            folder.appendPathComponent(id)
+        }
+        return folder.appendingPathComponent("log.txt")
+    }()
     private static let queue = DispatchQueue(label: "com.cokacdir.cokacremote.viewer.log", qos: .utility)
     private static var file: FileHandle?
     private static var size: UInt64 = 0

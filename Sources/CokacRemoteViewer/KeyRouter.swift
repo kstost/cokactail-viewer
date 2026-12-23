@@ -120,6 +120,8 @@ struct KeyRouter {
         if swallowedDown.contains(keyCode) { return .swallow }
         guard armed else { return .pass }
 
+        // A repeat without a matching press belongs to the previous window.
+        if isRepeat { return .swallow }
         if keyCode == Self.releaseKeyCode && flags.isReleaseChord {
             swallowedDown.insert(keyCode)
             return Outcome(consume: true, release: true)

@@ -4,7 +4,28 @@ import WebKit
 final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSWindowDelegate {
     let window: NSWindow
     let webView: WKWebView
-    private var currentURL: URL?
+    private(set) var currentURL: URL?
+    static private(set) weak var focused: ViewerController?
+    var onClose: ((ViewerController) -> Void)?
+    private let sessionID = UUID().uuidString.prefix(8)
+    private var remoteShowing = false
+    private var closed = false
+
+    private func setRemoteShowing(_ value: Bool) {
+        if #available(macOS 14, *), remoteShowing != value {
+            // Keep WebRTC timers running when another remote window covers this one.
+            webView.configuration.preferences.inactiveSchedulingPolicy = value ? .none : .throttle
+        }
+        remoteShowing = value
+        if Self.focused === self { KeyCapture.shared.setRemoteShowing(value) }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        closed = true
+        updateViewerFocus()
+        webView.stopLoading()
+        onClose?(self)
+    }
     private var showingError = false
     /// The host's sign-in form is on screen (reported by the page bridge).
     private var loginShowing = false
@@ -78,7 +99,19 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     /// Keys are captured only while the window showing the page is the key window.
     private func updateViewerFocus() {
         let key = window.isKeyWindow || webView.window?.isKeyWindow == true
-        KeyCapture.shared.setViewerFocused(key && !window.isMiniaturized)
+        let capture = KeyCapture.shared
+        if key && !window.isMiniaturized && !closed {
+            guard Self.focused !== self else { return }
+            // Release held keys through the previous page before rerouting input.
+            capture.setViewerFocused(false)
+            Self.focused = self
+            capture.setRemoteShowing(remoteShowing)
+            capture.setViewerFocused(true)
+        } else if Self.focused === self {
+            capture.setViewerFocused(false)
+            Self.focused = nil
+            capture.setRemoteShowing(false)
+        }
     }
 
     /// The window the page is in: WebKit's own window during element full screen.
@@ -113,15 +146,16 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     // MARK: - Public
 
     func showWindow() {
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(webView)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        pageWindow.makeKeyAndOrderFront(nil)
+        pageWindow.makeFirstResponder(webView)
         updateViewerFocus()
     }
 
     func load(_ url: URL) {
         currentURL = url
         RecentHosts.add(url)
-        KeyCapture.shared.setRemoteShowing(false)
+        setRemoteShowing(false)
         window.title = "CokacRemote Viewer — " + (url.host ?? url.absoluteString)
         webView.load(URLRequest(url: url))
         window.makeFirstResponder(webView)
@@ -131,7 +165,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         if let currentURL {
             load(currentURL)
         } else {
-            promptConnect()
+            if let url = Self.promptConnect() { load(url) }
         }
     }
 
@@ -143,6 +177,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     /// with this Mac's clipboard (its Cmd+V clipboard sync waits for that event).
     func pasteFromLocalClipboard() {
         // In WebKit element full screen the web view lives in another window, so use its own.
+        guard Self.focused === self, pageWindow.isKeyWindow, remoteShowing else { return }
         if let host = webView.window {
             let responder = host.firstResponder as? NSView
             if responder == nil || !(responder === webView || responder!.isDescendant(of: webView)) {
@@ -182,13 +217,13 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         return components.url
     }
 
-    func promptConnect() {
+    static func promptConnect() -> URL? {
         let alert = NSAlert()
         alert.messageText = "CokacRemote 호스트에 연결"
         alert.informativeText = "호스트 주소를 입력하세요.\n예: my-mac.your-tailnet.ts.net (포트를 생략하면 :7443)"
         let field = NSComboBox(frame: NSRect(x: 0, y: 0, width: 420, height: 26))
         field.addItems(withObjectValues: RecentHosts.list)
-        field.stringValue = currentURL?.absoluteString ?? RecentHosts.list.first ?? ""
+        field.stringValue = RecentHosts.list.first ?? ""
         field.completes = true
         alert.accessoryView = field
         alert.addButton(withTitle: "연결")
@@ -198,7 +233,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         KeyCapture.shared.beginSuspend("connect prompt")
         let response = alert.runModal()
         KeyCapture.shared.endSuspend("connect prompt")
-        guard response == .alertFirstButtonReturn else { return }
+        guard response == .alertFirstButtonReturn else { return nil }
 
         guard let url = Self.normalize(field.stringValue) else {
             let error = NSAlert()
@@ -207,10 +242,9 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
             KeyCapture.shared.beginSuspend("bad address alert")
             error.runModal()
             KeyCapture.shared.endSuspend("bad address alert")
-            promptConnect()
-            return
+            return promptConnect()
         }
-        load(url)
+        return url
     }
 
     // MARK: - Page bridge
@@ -221,20 +255,21 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         switch message.name {
         case PageBridge.stateHandler:
             if let remote = body["remote"] as? Bool {
-                KeyCapture.shared.setRemoteShowing(remote)
+                setRemoteShowing(remote)
             }
             let login = body["login"] as? Bool == true
             let wasLogin = loginShowing
             loginShowing = login
             if login { focusLoginField() } else if wasLogin { leaveLoginField() }
         case PageBridge.clipboardHandler:
+            guard Self.focused === self, KeyCapture.shared.remoteInFront else { return }
             if let text = body["text"] as? String, text.utf8.count <= 16 * 1024 * 1024 {
                 let pasteboard = NSPasteboard.general
                 pasteboard.clearContents()
                 pasteboard.setString(text, forType: .string)
             }
         case PageBridge.statsHandler:
-            if let line = body["line"] as? String { Log.write("stream " + String(line.prefix(1200))) }
+            if let line = body["line"] as? String { Log.write("stream [\(sessionID)] " + String(line.prefix(1200))) }
         default:
             break
         }
@@ -247,7 +282,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         let host = webView.window ?? window
         let responder = host.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
         let before = "key=\(host.isKeyWindow) main=\(host.isMainWindow) appActive=\(NSApp.isActive) responder=\(responder)"
-        if !host.isKeyWindow { host.makeKeyAndOrderFront(nil) }
+        guard host.isKeyWindow else { return }
         host.makeFirstResponder(nil)
         let accepted = host.makeFirstResponder(webView)
         webView.evaluateJavaScript(PageBridge.focusLoginScript) { result, error in
@@ -272,7 +307,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     /// length is logged, never the text. Nil while the remote screen is not in front: what
     /// is copied in other apps while the viewer is in the background stays on this Mac.
     func localClipboardText() -> String? {
-        guard KeyCapture.shared.remoteInFront else {
+        guard Self.focused === self, KeyCapture.shared.remoteInFront else {
             Log.write("clipboard read by page: refused, remote screen not in front")
             return nil
         }
@@ -351,7 +386,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         Log.write("navigation started: \(webView.url?.host ?? "?")")
         loginShowing = false
-        KeyCapture.shared.setRemoteShowing(false)
+        setRemoteShowing(false)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -363,7 +398,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        KeyCapture.shared.setRemoteShowing(false)
+        setRemoteShowing(false)
         let now = ProcessInfo.processInfo.systemUptime
         let again = lastContentProcessExit.map { now - $0 < 15 } ?? false
         lastContentProcessExit = now
@@ -388,7 +423,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         guard !showingError else { return }
         showingError = true
         defer { showingError = false }
-        KeyCapture.shared.setRemoteShowing(false)
+        setRemoteShowing(false)
 
         let alert = NSAlert()
         alert.messageText = "호스트에 연결하지 못했습니다"
@@ -401,7 +436,7 @@ final class ViewerController: NSObject, WKNavigationDelegate, WKUIDelegate, WKDo
         KeyCapture.shared.endSuspend("load error alert")
         switch response {
         case .alertFirstButtonReturn: reload()
-        case .alertSecondButtonReturn: promptConnect()
+        case .alertSecondButtonReturn: if let url = Self.promptConnect() { load(url) }
         default: break
         }
     }
